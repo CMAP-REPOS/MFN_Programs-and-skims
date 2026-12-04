@@ -132,7 +132,7 @@ return(qcOut)
 }
 
 zone_employment <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                            empUpdate = NA_character_, skLim = NA_real_, report, in_mesozones){
+                            empUpdate = NA_character_, skLim = NA_real_, report, in_zones){
   #' This function: sets ‘empUpdate’ flag at beginning of script; Compares current vs new ‘totalEmp’; filters to keep any differences > skLim (used to be any differences i.e. 0); 
   #' if empUpdate flag == ‘no’ but there are differences detected, stops code; otherwise, exports as supplemental data tab.
   #' 
@@ -158,7 +158,7 @@ zone_employment <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
             )
 
         qcOut <- join %>% 
-          left_join(in_mesozones, by = join_by(mesozone == Mesozone)) %>%                      #Bind crosswalk
+          left_join(in_zones, by = join_by(Zone == Zone17)) %>%                      #Bind ZONE crosswalk
           summarize(
             currentEmpSum = sum(currentEmp),
             newEmpSum = sum(newEmp),
@@ -261,7 +261,7 @@ zone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
 }
 
 mesozone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                            empUpdate = NA_character_, skLim = NA_real_){
+                            empUpdate = NA_character_, skLim = NA_real_, in_mesozones){
   #' This function: compares current vs new; filters to keep any differences greater than skLim; exports as supplemental data tab. (Filter used to be |1%|, now set to skLim)
   #' 
   #' Args:
@@ -282,6 +282,14 @@ mesozone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_characte
     inNew <- inNew %>%
       set_names(c("Origin", "Destination", "newTime")) %>%
       mutate(new_present = TRUE)
+
+    in_mesozones <- in_mesozones |> mutate(
+    County = case_when(
+      Mesozone >= 133 & Mesozone <= 299 ~ "National",
+      Mesozone >= 300 ~ "International",
+      TRUE ~ as.character(County)
+    )
+  )
 
     #Merge new and current data; calculate summary stats
     qcOut <- full_join(inCurrent, inNew, by = join_by(Origin, Destination)) %>%   #Merge current and new data
@@ -675,6 +683,126 @@ mode_path_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
         
   return(qcOut)
 }
+
+hh <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
+                empUpdate = NA_character_, skLim = NA_real_, in_zones){
+  qcOut <- bind_rows(
+      Current = inCurrent,
+      New = inNew,
+      .id = "Version"
+    ) |>
+    left_join(in_zones, by = join_by(Zone == Zone17)) |>
+    summarize(Sum = sum(hh, na.rm = TRUE), .by = c(Version, County)) |>
+    pivot_wider(names_from = Version, values_from = Sum, names_glue = "{Version}Sum", values_fill = 0) |>
+    mutate(Difference = NewSum - CurrentSum, PercentChange = round(Difference / CurrentSum, 3))
+
+  qcOut
+}
+
+emp_rankings <- function(){
+}
+
+centroids <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, ZONE_UPDATE = NA_character_,
+                        empUpdate = NA_character_, skLim = NA_real_, report, rel_path){
+  #' This function: compares current vs new; stop code if difference detected. These files are not expected to change with updates, so any difference is flagged as an error.
+  #' These files are: zone centroids, mesozone centroids, mesozone GCD
+
+  #Check static files not expected to change with udpate
+    printOut = paste("Checking static file: ", rel_path, sep = "")
+    cat(printOut, file =report,append=TRUE)
+    cat("\n", file =report,append=TRUE)
+    #Compare files and stop code if condition not met
+
+    equal_check <- all.equal(inCurrent, inNew)
+
+    if (!isTRUE(equal_check) && ZONE_UPDATE == "no") {
+      message(paste0("ERROR: Static file unexpected change detected in", rel_path, "and ZONE_UPDATE is set to 'no'."))
+      stop(paste("Static file unexpected change:", rel_path))
+      }
+    else if(!isTRUE(equal_check) && ZONE_UPDATE == "yes"){
+      node_tbl <- (bind_rows(
+        inCurrent |>
+          anti_join(inNew, by = "stop_zone")) |>
+          mutate(change_type = "removed"),
+        inNew |>
+          anti_join(inCurrent, by = "stop_zone") |>
+          mutate(change_type = "added"))
+      
+      coordinate_tbl <- (bind_rows(
+        Current = inCurrent,
+        New = inNew,
+        .id = "Version"
+        ) |>
+        pivot_wider(id_cols = stop_zone, names_from = Version,
+          values_from = c(x_coord, y_coord), names_glue = "{Version}_{.value}") |>
+        filter(if_all(c(Current_x_coord, Current_y_coord, New_x_coord, New_y_coord), ~ !is.na(.x))) |>
+        mutate(LocationChange = st_distance(
+          st_as_sf(pick(Current_x_coord, Current_y_coord), coords = c("Current_x_coord", "Current_y_coord"), crs = 26771),
+          st_as_sf(pick(New_x_coord, New_y_coord), coords = c("New_x_coord", "New_y_coord"), crs = 26771),
+          by_element = TRUE
+          )) |>
+        filter(LocationChange > units::set_units(5280, "ft")) |>
+        mutate(
+            change_type = as.numeric(units::set_units(LocationChange, "ft")),
+            change_type = paste0(round(change_type, 1), " feet")
+          )
+        )
+
+        qcOut <- bind_rows(node_tbl, coordinate_tbl) |>
+          select(stop_zone, change_type) |>
+          left_join(inCurrent |>
+              transmute(
+                stop_zone,
+                current_x = x_coord,
+                current_y = y_coord
+              ), by = "stop_zone") |>
+          left_join(inNew |>
+              transmute(
+                stop_zone,
+                new_x = x_coord,
+                new_y = y_coord
+              ), by = "stop_zone") |>
+          select(stop_zone, change_type, current_x, current_y, new_x, new_y)
+
+        return(qcOut)
+
+      else if(isTRUE(equal_check) && ZONE_UPDATE == "yes"){
+        message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'yes'."))
+      }  
+      else if(isTRUE(equal_check) && ZONE_UPDATE == "no"){
+        message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'no'."))
+      }
+    }
+}
+
+gcd <- function(){
+  if (!isTRUE(equal_check) && ZONE_UPDATE == "no"){
+      message(paste0("ERROR: Static file unexpected change detected in", rel_path, "and ZONE_UPDATE is set to 'no'."))
+      stop(paste("Static file unexpected change:", rel_path))
+    }
+  else if(!isTRUE(equal_check) && ZONE_UPDATE == "yes"){
+      # pivot longer so every column besides production zone and consumption zone is a row (these pairs will be the key)
+      inCurrent_long <- inCurrent |>
+        pivot_longer(cols = -c(production_zone, consumption_zone), names_to = "variable", values_to = "current_value")
+      inNew_long <- inNew |>
+        pivot_longer(cols = -c(production_zone, consumption_zone), names_to = "variable", values_to = "new_value")
+      # compare current and new, if not equal, flag as change
+      changes <- full_join(inCurrent_long, inNew_long, by = c("production_zone", "consumption_zone", "variable")) |>
+        filter(is.na(current_value) != is.na(new_value) |
+          (!is.na(current_value) & !is.na(new_value) & current_value != new_value)) |>
+        select(production_zone, consumption_zone, variable, current_value, new_value) |>
+        pivot_wider(id_cols = c(production_zone, consumption_zone), names_from = variable, 
+          values_from = c(current_value, new_value), names_glue = "{variable}_{.value}")
+      # return a table of changes with the column name, current value, new value
+      return(changes)
+    }
+    else if(isTRUE(equal_check) && ZONE_UPDATE == "yes"){
+      message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'yes'."))
+    }  
+    else if(isTRUE(equal_check) && ZONE_UPDATE == "no"){
+      message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'no'."))
+    }
+}
   
 ### STATIC FILE QC FUNCTION ###
 
@@ -723,7 +851,7 @@ qc_registry <- list(
   truck_ee = list(
     fn = truck_ee,
     outputs = list(
-      sheet = "truckEE",
+      sheet = "EE",
       template = data.frame(
         Production_zone = integer(),
         Consumption_zone = integer(),
@@ -746,7 +874,7 @@ qc_registry <- list(
   zone_employment = list(
     fn = zone_employment,
     outputs = list(
-      sheet = "zn_Emp",
+      sheet = "employment",
       arrange_by = c("County",'Year'),
       template = data.frame(
         Year = numeric(),
@@ -758,6 +886,23 @@ qc_registry <- list(
       )
     )
   ),
+
+  emp_rankings = list(
+    fn = emp_rankings,
+    outputs = list(
+      sheet = emp_rankings,
+      # arrange_by = ,
+      # template = data.frame()
+    ),
+
+  hh = list(
+    fn = hh,
+    outputs = list(
+      sheet = "hh",
+      # arrange_by = ,
+      # template = data.frame()
+    )
+  )
 
   zone_skims = list(
     fn = zone_skims,
@@ -842,7 +987,7 @@ qc_registry <- list(
   truck_ie = list(
     fn = truck_ie,
     outputs = list(
-      sheet = "truckIE",
+      sheet = "IE",
       template = data.frame(
         Scenario = character(),
         Year = numeric(),
@@ -943,7 +1088,7 @@ qc_registry <- list(
   mode_path_ports = list(
     fn = mode_path_ports,
     outputs = list(
-      sheet = "mode_Port",
+      sheet = "Port",
       template = data.frame(
         Scenario = character(),
         Year = numeric(),
@@ -958,7 +1103,7 @@ qc_registry <- list(
   mode_path_airports = list( 
     fn = mode_path_airports,
     outputs = list(
-      sheet = "mode_Airport",
+      sheet = "Airport",
       template = data.frame(
         Scenario = character(),
         Year = numeric(),
@@ -973,7 +1118,7 @@ qc_registry <- list(
   mode_path_skims = list(
     fn = mode_path_skims,
     outputs = list(
-      sheet = "mode_Skim",
+      sheet = "Skim",
       template = data.frame(
         Scenario = character(),
         Year = numeric(),
@@ -1016,7 +1161,16 @@ build_file_pairs <- function(newDir, currentDir, unmatched_path){
   n <- list.files(newDir, recursive = TRUE, full.names = FALSE, include.dirs = FALSE)
   c <- list.files(currentDir, recursive = TRUE, full.names = FALSE,include.dirs = FALSE)
 
-  common <- intersect(c, n)
+  common <- sort(intersect(c, n))
+
+  static_files <- c(
+  "data_mesozone_centroids.csv",
+  "data_mesozone_gcd.csv",
+  "cmap_data_zone_centroids.csv"
+  )
+
+  is_static <- basename(common) %in% static_files
+  common <- common[!is_static | !duplicated(basename(common))]
 
   unmatched_files <- setdiff(union(c,n),intersect(c,n))
 
@@ -1028,13 +1182,14 @@ build_file_pairs <- function(newDir, currentDir, unmatched_path){
     )
   }
 
-  pair_list <- lapply(common, function(rel_path) {
-    list(
-      rp = rel_path,
-      current = file.path(currentDir, rel_path),
-      new = file.path(newDir, rel_path)
+  pair_list <- lapply(common, function(rel_path){
+      list(
+        rp = rel_path,
+        current = file.path(currentDir, rel_path),
+        new = file.path(newDir, rel_path)
+        )
+      }
     )
-  })
   names(pair_list) <- common
 
   return(pair_list)
@@ -1047,27 +1202,22 @@ parse_file_name <- function(rel_path){
   #' updated to accommodate new regex patterns.
   #' 
   #' Args:
-  #'  rel_path (character): The relative path to a file.
+  #'  rel_path (character): The relative path to a file. (In the execution pipeline, this is the relative path from a matched pair of files 
+  #'  from the new and current directories from pair_list.)
   #' 
   #' Returns:
   #'  A list containing the file name (character), year (numeric), and scenario (character). 
   #'  If the year or scenario cannot be parsed, they will be returned as NA.
   
-  file_name <- basename(rel_path)
-
-  # regex for parsing year in filenames
-  year_match <- str_match(
-    file_name,
-    "(?:^|[_-])((?:20)\\d{2})(?:[_-]|\\.|$)"
-  )[, 2]
-
-  # regex for parsing scenarios is only for parsing filename data for subfolder names 
-  # LogNode140 and No_LogNode140 only currently
-  scen_match <- str_match(
+  # updated regex for new directory format to extract both senario and year from folder names
+  folder_metadata <- str_match(
     rel_path,
-    "(?:^|[/\\\\])(LogNode140|No_LogNode140)(?:[/\\\\]|$)"
-  )[, 2]
+    "(?:^|[/\\\\])post_processing_(100|200)_(20\\d{2})(?:[/\\\\]|$)"
+  )
+  scen_match <- folder_metadata[, 2]
+  year_match <- folder_metadata[, 3]
 
+  file_name <- basename(rel_path)
   parsed_data <- list(
     file_name = file_name,
     year = if (is.na(year_match)) NA_real_ else as.numeric(year_match),
@@ -1100,9 +1250,11 @@ route_file <- function(parsed_data){
     str_detect(file_name, "^data_modepath_ports") ~ "mode_path_ports",
     str_detect(file_name, "^data_modepath_skims") ~ "mode_path_skims",
     str_detect(file_name, "^data_modepath_airports") ~ "mode_path_airports",
-    str_detect(file_name, "^data_mesozone_centroids") ~ "staticFile",
+    str_detect(file_name, "^data_hh") ~ "hh",
+    str_detect(file_name, "^data_mesozone_emprankings") ~ "emp_rankings",
+    str_detect(file_name, "^data_mesozone_centroids") ~ "centroids",
     str_detect(file_name, "^data_mesozone_gcd") ~ "staticFile",
-    str_detect(file_name, "^cmap_data_zone_centroids") ~ "staticFile",
+    str_detect(file_name, "^cmap_data_zone_centroids") ~ "centroids",
     TRUE ~ NA_character_
   )
 }
@@ -1148,7 +1300,7 @@ read_file_pair <- function(pair_list, rel_path){
   return(pair_args)
 }
 
-build_route_arguments <- function(rel_path, parsed_data, route, pair_list, empUpdate, skLim, 
+build_route_arguments <- function(rel_path, parsed_data, route, pair_list, empUpdate, ZONE_UPDATE, skLim, 
                                   in_POE, in_modePath, in_ports, in_zones,
                                   in_lognodes, in_mesozones, report) {
   #' This function builds the arguments to be passed to the QC function based on the parsed file name, the routing information, and the available inputs.
@@ -1177,7 +1329,7 @@ build_route_arguments <- function(rel_path, parsed_data, route, pair_list, empUp
 
   inputs <- read_file_pair(pair_list, rel_path)
 
-  available <- list(year = parsed_data$year, scen = parsed_data$scen, empUpdate = empUpdate, skLim = skLim, in_POE = in_POE,
+  available <- list(year = parsed_data$year, scen = parsed_data$scen, empUpdate = empUpdate, ZONE_UPDATE = ZONE_UPDATE, skLim = skLim, in_POE = in_POE,
                     in_modePath = in_modePath, in_ports = in_ports, in_zones = in_zones, 
                     in_lognodes = in_lognodes, in_mesozones = in_mesozones, report = report, rel_path = rel_path)
 
@@ -1239,7 +1391,7 @@ make_accumulators <- function() {
   accumulators
 }
 
-assemble_QC <- function(rel_path, pair_list, empUpdate, skLim,
+assemble_QC <- function(rel_path, pair_list, empUpdate, ZONE_UPDATE, skLim,
   in_POE, in_modePath, in_ports, in_zones, in_lognodes, in_mesozones, report){
   #' This function assembles the QC function and its arguments for a given file pair based on the relative path, the pair list, and the available inputs. 
   #' 
@@ -1267,12 +1419,12 @@ assemble_QC <- function(rel_path, pair_list, empUpdate, skLim,
   print('assembling QC function and arguments for file pair')
   parsed_data <- parse_file_name(rel_path)
   route <- identify_function_routing(parsed_data)
-  arguments <- build_route_arguments(rel_path, parsed_data, route, pair_list, empUpdate, 
+  arguments <- build_route_arguments(rel_path, parsed_data, route, pair_list, empUpdate, ZONE_UPDATE, 
                                     skLim, in_POE, in_modePath, in_ports, in_zones, in_lognodes, in_mesozones, report)
   do.call(route$fn, arguments)
 }
 
-execution <- function(newDir, currentDir, empUpdate, skLim, in_POE, in_modePath,
+execution <- function(newDir, currentDir, empUpdate, ZONE_UPDATE, skLim, in_POE, in_modePath,
   in_ports, in_zones, in_lognodes, in_mesozones, report, unmatched, selection = 'ALL'){
   #' This function executes the QC process by building file pairs, routing to the appropriate QC functions, and accumulating results.
   #' 

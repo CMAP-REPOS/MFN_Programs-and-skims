@@ -47,7 +47,7 @@
 
 # SET UP
 #--Load required packages
-packages <- c("tidyverse", "readxl", "openxlsx", "terra","stringr","yaml12")
+packages <- c("tidyverse", "readxl", "openxlsx", "terra","stringr","yaml12", "sf")
 package.check <- lapply(
   packages,
   FUN = function(x) {
@@ -67,12 +67,16 @@ source("M:/proj1/th/update_freight_skim_qc/MFN_Programs-and-skims/99_QC/freight_
 # args = commandArgs(trailingOnly=T)
 oldConf  <- 'c25q2'
 
-newDir  <- "M:/proj1/kcc/FY27/freight_skim_output/Skim_Output_c26q2_11122026"
-currentDir <- "M:/proj1/kcc/FY27/freight_skim_output/Skim_Out_c25q2"
+newDir  <- "M:\proj1\kcc\FY27\freight_skim_output\Updated_output_format\Skim_Output_c26q4_20261124"
+currentDir <- "M:\proj1\kcc\FY27\freight_skim_output\Updated_output_format\Skim_Output_c26q2_20261124"
 
 # Output file paths
 rpDir  <- "M:/proj1/th/update_freight_skim_qc/Skim_Output/" 
-outXL <- file.path(rpDir, paste0("finalSkim_compareQC", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outGeography <- file.path(rpDir, paste0("QAQC_GEOGRAPHY", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outModePath <- file.path(rpDir, paste0("QAQC_MODEPATH_SKIMS_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outTruck <- file.path(rpDir, paste0("QAQC_TRUCK_POES_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outZonal <- file.path(rpDir, paste0("QAQC_ZONAL_SKIMS", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outUrbanSim <- file.path(rpDir, paste0("QAQC_URBANSIM_DATA", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
 report <- paste(rpDir, "qc_CompareReport.txt", sep = "")
 unmatched_path <- paste(rpDir, "qc_unmatched.txt", sep = "")
 
@@ -101,6 +105,7 @@ QC_results <- execution(
   newDir = newDir,
   currentDir = currentDir,
   empUpdate = empUpdate,         # can be manually set here, input as "yes" or "no"
+  ZONE_UPDATE = "no",            # can be manually set here, input as "yes" or "no"
   skLim = skLim,                 # can be manually set here, input as decimal (0.05 = 5%)
   in_POE = in_POE,               # crosswalk
   in_modePath = in_modePath,     # crosswalk
@@ -121,4 +126,9 @@ QC_results <- execution(
 )
 
 #-- Write results to Excel
-write.xlsx(QC_results, outXL)
+write.xlsx(QC_results[c("EE", "IE")], outTruck)
+write.xlsx(QC_results[c("Skim", "Port", "Airport", "modeMi_byLogNode",
+  "modeMi_byMode","modeMi_RlDwlCode","modeMi_CmapPsTR","modeMi_CmapPsRL")], outModePath)
+write.xlsx(QC_results[c("zn_Skim_byOriginCounty","zn_Skim_byDestinationCounty",
+  "meso_skim_byOriginCounty","meso_skim_byDestinationCounty")], outZonal)
+write.xlsx(QC_results[c("employment","emp_rankings","hh")], outUrbanSim)
