@@ -21,7 +21,7 @@
 # +-- Source freight_QC_functions.r
 # +-- Read crosswalk sheets
 # +-- Clear existing output files
-# +-- Set QC options (empUpdate, skLim, selection)
+# +-- Set QC options (EMPLOYMENT_UPDATE, ZONE_UPDATE, skLim, selection)
 # |
 # +-- Call execution(...)
 #     |
@@ -45,18 +45,18 @@
 #     |   +-- Log processing/errors to qc_CompareReport.txt
 #     |   +-- Add returned result(s) to the appropriate output sheet(s)
 #     |
-#     +-- Combine results for each sheet
-#     +-- Sort sheets that define arrange_by columns
+#     +-- Concatenate results for each sheet
+#     +-- Sort sheets that define arrange_by columns, if defined
 #     +-- Return QC results
 # |
-# +-- Write returned results to the dated Excel file (outXL)
+# +-- Write returned results to the sorted and dated Excel files
 
 # Input Files (via run_freight_QC.r): 
 # 2 file directories containing the current and new skim output files.
 # MFN_crosswalks.xlsx: crosswalk  document for POE, mode path, ports, and zones.
 
 # Output Files (via run_freight_QC.r):
-# finalSkim_compareQC.xlsx: Excel file containing the QC compare results for all freight input files.
+# Update this section: 
 # qc_CompareReport.txt: Text file containing the QC report for all skim output files.
 # qc_unmatched.txt: Text file containing the list of unmatched files between the current and new skim output directories.
 
@@ -83,7 +83,7 @@
 #-- QC FUNCTIONS
 ### CHANGE FILES #####
 truck_ee <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                     empUpdate = NA_character_, skLim = NA_real_, in_POE){
+                     EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, in_POE){
   #' This function: checks if all POE ID’s are in expected range, if not stops code; 
   #' Also compares current vs new: merge on ‘production_zone’ and ‘consumption_zone’; using crosswalk, flags direction of POE; 
   #' if POE directions from region are equal then data okay; filters to keep only differences; exports as supplemental data tab.
@@ -93,7 +93,8 @@ truck_ee <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  ZONE_UPDATE (character): A flag indicating whether zone updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #'  in_POE (data.frame): The data frame containing the crosswalk information.
   #' 
@@ -132,25 +133,32 @@ return(qcOut)
 }
 
 zone_employment <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                            empUpdate = NA_character_, skLim = NA_real_, report, in_zones){
-  #' This function: sets ‘empUpdate’ flag at beginning of script; Compares current vs new ‘totalEmp’; filters to keep any differences > skLim (used to be any differences i.e. 0); 
-  #' if empUpdate flag == ‘no’ but there are differences detected, stops code; otherwise, exports as supplemental data tab.
+                            EMPLOYMENT_UPDATE = NA_character_, ZONE_UPDATE = NA_character_, skLim = NA_real_, report, in_zones, rel_path){
+  #' This function: sets ‘EMPLOYMENT_UPDATE’ flag at beginning of script; Compares current vs new ‘totalEmp’; filters to keep any differences > skLim (used to be any differences i.e. 0); 
+  #' if EMPLOYMENT_UPDATE flag == ‘no’ but there are differences detected, stops code; otherwise, exports as supplemental data tab.
   #' 
   #' Args:
   #'  inCurrent (data.frame): The data frame containing the current directory's file.
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  ZONE_UPDATE (character): A flag indicating whether zone updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #'  report (character): The path to the report file where any errors or messages will be logged.
   #' 
   #' Returns:
   #'  qcOut (data.frame): The data frame containing the QC output.
 
-    inCurrent<- inCurrent %>% rename(currentEmp = totalemp) %>% mutate(current_present = TRUE) #Amend Current file column names
-    inNew<- inNew %>% rename(newEmp = totalemp) %>% mutate(new_present = TRUE)    #Amend New file column names
-        
+    equal_check <- all.equal(inCurrent, inNew)
+
+    if (!isTRUE(equal_check) && EMPLOYMENT_UPDATE == "no") {
+      stop("Unexpected change detected in ", rel_path, " and EMPLOYMENT_UPDATE is set to 'no'.")
+    }
+    else if(!isTRUE(equal_check) && EMPLOYMENT_UPDATE == "yes"){
+        inCurrent<- inCurrent %>% rename(currentEmp = totalemp) %>% mutate(current_present = TRUE) #Amend Current file column names
+        inNew<- inNew %>% rename(newEmp = totalemp) %>% mutate(new_present = TRUE)    #Amend New file column names
+
         join <- full_join(inCurrent, inNew, by = join_by(Zone, mesozone)) %>% #Merge new and current data
           mutate(
               currentEmp = if_else(is.na(current_present), 0, currentEmp),
@@ -177,18 +185,26 @@ zone_employment <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
         #   cat(printOut, file=report, append=TRUE)
         #   # stop()
         #   }    
-        employment_check <- join %>%    
-          mutate(Difference = newEmp - currentEmp)
-        if (any(abs(employment_check$Difference) > 0) && empUpdate != "yes") {
-          cat("ERROR: Employment unexpectedly changes!\n", file = report, append = TRUE)
-          # stop()
-        }           
+        # employment_check <- join %>%    
+        #   mutate(Difference = newEmp - currentEmp)
+        # if (any(abs(employment_check$Difference) > 0) && empUpdate != "yes") {
+        #   cat("ERROR: Employment unexpectedly changes!\n", file = report, append = TRUE)
+        #   # stop()
+
+        return(qcOut)
+      }           
+    else if(isTRUE(equal_check) && EMPLOYMENT_UPDATE == "yes"){
+        message(paste0("No differences detected in ", rel_path, " and EMPLOYMENT_UPDATE is set to 'yes'."))
+      }  
+    else if(isTRUE(equal_check) && EMPLOYMENT_UPDATE == "no"){
+        message(paste0("No differences detected in ", rel_path, " and EMPLOYMENT_UPDATE is set to 'no'."))
+      }
        
-    return(qcOut)
 }
 
+
 zone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                        empUpdate = NA_character_, skLim = NA_real_, in_zones){
+                        EMPLOYMENT_UPDATE = NA_character_, ZONE_UPDATE = NA_character_, skLim = NA_real_, in_zones){
   #' This function: compares current vs new; filters to keep any differences > skLim (used to be 0 and 0.01); exports as supplemental data tab.
   #' 
   #' Args:
@@ -196,7 +212,8 @@ zone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  ZONE_UPDATE (character): A flag indicating whether zone updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #'  in_zones(data.frame): The data frame containing the crosswalk information.
   #' 
@@ -261,7 +278,7 @@ zone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
 }
 
 mesozone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                            empUpdate = NA_character_, skLim = NA_real_, in_mesozones){
+                            EMPLOYMENT_UPDATE = NA_character_, ZONE_UPDATE = NA_character_, skLim = NA_real_, in_mesozones){
   #' This function: compares current vs new; filters to keep any differences greater than skLim; exports as supplemental data tab. (Filter used to be |1%|, now set to skLim)
   #' 
   #' Args:
@@ -269,7 +286,8 @@ mesozone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_characte
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  ZONE_UPDATE (character): A flag indicating whether zone updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #' 
   #' Returns:
@@ -322,7 +340,7 @@ mesozone_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_characte
 }
 
 truck_ie <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                     empUpdate = NA_character_, skLim = NA_real_, in_POE){
+                     EMPLOYMENT_UPDATE = NA_character_, ZONE_UPDATE = NA_character_, skLim = NA_real_, in_POE){
   #' This function: checks all POE ID’s are in expected range, if not stop code; 
   #' Also compares current vs new: merges on ‘production_zone’ and ‘consumption_zone’; filters to keep only differences; if difference is from switching to 
   #' a nearby node (same state or same flagged direction in crosswalk), then filter out as this is no issue; exports as supplemental data tab. 
@@ -332,7 +350,8 @@ truck_ie <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  ZONE_UPDATE (character): A flag indicating whether zone updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #'  in_POE (data.frame): The data frame containing the crosswalk information.
   #' 
@@ -372,7 +391,7 @@ truck_ie <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
 }
 
 # mode_path_miles <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-#                             empUpdate = NA_character_, skLim = NA_real_, in_modePath){
+#                             EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, in_modePath){
 #   #' This function: Attaches modepath crosswalk with ‘minpath’; Summarizes variables by ‘minpath’ and ‘lognode’ ID; Merges current and new data by ‘minpath’ 
 #   #' and ‘lognode’ ID; compares miles by variable and flags for the rail dwell code and transfer fractions; filters to keep only differences; exports as supplemental data tab. 
 #   #' 
@@ -381,7 +400,8 @@ truck_ie <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
 #   #'  inNew (data.frame): The data frame containing the new directory's file.
 #   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
 #   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-#   #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+#   #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+#   #'  ZONE_UPDATE (character): A flag indicating whether zone updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
 #   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
 #   #'  in_modePath (data.frame): The data frame containing the crosswalk information.
 #   #' 
@@ -389,7 +409,7 @@ truck_ie <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
 #   #'  qcOut (data.frame): The data frame containing the QC output.
 
 mode_path_miles <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
-                            empUpdate = NA_character_, skLim = NA_real_, in_modePath) {
+                            EMPLOYMENT_UPDATE = NA_character_, ZONE_UPDATE = NA_character_, skLim = NA_real_, in_modePath) {
   #' docstring
   milescols_qc <- function(group) {
     bind_rows(
@@ -521,7 +541,7 @@ mode_path_miles <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
 }
 
 mode_path_ports <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                            empUpdate = NA_character_, skLim = NA_real_, in_ports){
+                            EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, in_ports){
   #' This function: compares current vs new; filters to keep any differences greater than skLim; exports as supplemental data tab.
   #' 
   #' Args:
@@ -529,7 +549,7 @@ mode_path_ports <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #'  in_ports (data.frame): The data frame containing the crosswalk information.
   #' 
@@ -561,7 +581,7 @@ mode_path_ports <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
 }
 
 mode_path_airports <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                            empUpdate = NA_character_, skLim = NA_real_){
+                            EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_){
     
     pivbybulkstatus <-function(df){
       output <- df %>% pivot_longer(cols=c('Port_NameB','Port_NameNB'), names_to='Bulk_Status', names_prefix='Port_Name', values_to='Port_Name')
@@ -588,7 +608,7 @@ mode_path_airports <- function(inCurrent, inNew, year = NA_real_, scen = NA_char
 }                      
 
 mode_path_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                            empUpdate = NA_character_, skLim = NA_real_, in_modePath, report){
+                            EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, in_modePath, report, rel_path){
   #' This function: Checks cost49 and time49 ==0 in 2022 and !=0 other years; stops code if condition not met;
   #' Also compares current vs new cost and times by mode path; filter to keep only differences > skLim. (Filter used to be |1%|, now set to skLim)
   #' 
@@ -597,7 +617,7 @@ mode_path_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #'  in_modePath (data.frame): The data frame containing the crosswalk information.
   #'  report (character): The path to the report file where any errors or messages will be logged.
@@ -685,39 +705,48 @@ mode_path_skims <- function(inCurrent, inNew, year = NA_real_, scen = NA_charact
 }
 
 hh <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                empUpdate = NA_character_, skLim = NA_real_, in_zones){
-  qcOut <- bind_rows(
-      Current = inCurrent,
-      New = inNew,
-      .id = "Version"
-    ) |>
-    left_join(in_zones, by = join_by(Zone == Zone17)) |>
-    summarize(Sum = sum(hh, na.rm = TRUE), .by = c(Version, County)) |>
-    pivot_wider(names_from = Version, values_from = Sum, names_glue = "{Version}Sum", values_fill = 0) |>
-    mutate(Difference = NewSum - CurrentSum, PercentChange = round(Difference / CurrentSum, 3))
+                EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, in_zones, rel_path){
 
-  qcOut
+  equal_check <- all.equal(inCurrent, inNew)
+
+  if (!isTRUE(equal_check) && EMPLOYMENT_UPDATE == "no") {
+    stop("Unexpected change detected in ", rel_path, " and EMPLOYMENT_UPDATE is set to 'no'.")
+  }
+  else if(!isTRUE(equal_check) && EMPLOYMENT_UPDATE == "yes"){
+    qcOut <- bind_rows(
+        Current = inCurrent,
+        New = inNew,
+        .id = "Version"
+      ) |>
+      left_join(in_zones, by = join_by(Zone == Zone17)) |>
+      summarize(Sum = sum(hh, na.rm = TRUE), .by = c(Version, County)) |>
+      pivot_wider(names_from = Version, values_from = Sum, names_glue = "{Version}Sum", values_fill = 0) |>
+      mutate(Difference = NewSum - CurrentSum, PercentChange = round(Difference / CurrentSum, 3), Year = year) |>
+      select(Year, County, CurrentSum, NewSum, Difference, PercentChange)
+
+    return(qcOut)
+  }
+  else if(isTRUE(equal_check) && EMPLOYMENT_UPDATE == "yes"){
+        message(paste0("No differences detected in ", rel_path, " and EMPLOYMENT_UPDATE is set to 'yes'."))
+  }  
+  else if(isTRUE(equal_check) && EMPLOYMENT_UPDATE == "no"){
+        message(paste0("No differences detected in ", rel_path, " and EMPLOYMENT_UPDATE is set to 'no'."))
+  }
 }
 
 emp_rankings <- function(){
 }
 
-centroids <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, ZONE_UPDATE = NA_character_,
-                        empUpdate = NA_character_, skLim = NA_real_, report, rel_path){
+mesozone_centroids <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, ZONE_UPDATE = NA_character_,
+                        EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, report, rel_path){
   #' This function: compares current vs new; stop code if difference detected. These files are not expected to change with updates, so any difference is flagged as an error.
   #' These files are: zone centroids, mesozone centroids, mesozone GCD
-
-  #Check static files not expected to change with udpate
-    printOut = paste("Checking static file: ", rel_path, sep = "")
-    cat(printOut, file =report,append=TRUE)
-    cat("\n", file =report,append=TRUE)
-    #Compare files and stop code if condition not met
-
+    
     equal_check <- all.equal(inCurrent, inNew)
 
     if (!isTRUE(equal_check) && ZONE_UPDATE == "no") {
-      message(paste0("ERROR: Static file unexpected change detected in", rel_path, "and ZONE_UPDATE is set to 'no'."))
-      stop(paste("Static file unexpected change:", rel_path))
+      message(paste0("ERROR: Unexpected change detected in", rel_path, "and ZONE_UPDATE is set to 'no'."))
+      stop(paste("Unexpected change:", rel_path))
       }
     else if(!isTRUE(equal_check) && ZONE_UPDATE == "yes"){
       node_tbl <- (bind_rows(
@@ -763,22 +792,89 @@ centroids <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, Z
                 new_y = y_coord
               ), by = "stop_zone") |>
           select(stop_zone, change_type, current_x, current_y, new_x, new_y)
-
         return(qcOut)
-
+      }
       else if(isTRUE(equal_check) && ZONE_UPDATE == "yes"){
         message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'yes'."))
       }  
-      else if(isTRUE(equal_check) && ZONE_UPDATE == "no"){
+      else if (isTRUE(equal_check) && ZONE_UPDATE == "no"){
         message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'no'."))
       }
-    }
 }
 
-gcd <- function(){
+
+zone_centroids <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, ZONE_UPDATE = NA_character_,
+                        EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, report, rel_path){
+  #' This function: compares current vs new; stop code if difference detected. These files are not expected to change with updates, so any difference is flagged as an error.
+  #' These files are: zone centroids, mesozone centroids, mesozone GCD
+
+    #Compare files and stop code if condition not met    
+    equal_check <- all.equal(inCurrent, inNew)
+
+    if (!isTRUE(equal_check) && ZONE_UPDATE == "no") {
+      message(paste0("ERROR: Unexpected change detected in", rel_path, "and ZONE_UPDATE is set to 'no'."))
+      stop(paste("Unexpected change:", rel_path))
+      }
+    else if(!isTRUE(equal_check) && ZONE_UPDATE == "yes"){
+      node_tbl <- (bind_rows(
+        inCurrent |>
+          anti_join(inNew, by = "stop_zone")) |>
+          mutate(change_type = "removed"),
+        inNew |>
+          anti_join(inCurrent, by = "stop_zone") |>
+          mutate(change_type = "added"))
+      
+      coordinate_tbl <- (bind_rows(
+        Current = inCurrent,
+        New = inNew,
+        .id = "Version"
+        ) |>
+        pivot_wider(id_cols = stop_zone, names_from = Version,
+          values_from = c(x_coord, y_coord), names_glue = "{Version}_{.value}") |>
+        filter(if_all(c(Current_x_coord, Current_y_coord, New_x_coord, New_y_coord), ~ !is.na(.x))) |>
+        mutate(LocationChange = st_distance(
+          st_as_sf(pick(Current_x_coord, Current_y_coord), coords = c("Current_x_coord", "Current_y_coord"), crs = 26771),
+          st_as_sf(pick(New_x_coord, New_y_coord), coords = c("New_x_coord", "New_y_coord"), crs = 26771),
+          by_element = TRUE
+          )) |>
+        filter(LocationChange > units::set_units(5280, "ft")) |>
+        mutate(
+            change_type = as.numeric(units::set_units(LocationChange, "ft")),
+            change_type = paste0(round(change_type, 1), " feet")
+          )
+        )
+
+        qcOut <- bind_rows(node_tbl, coordinate_tbl) |>
+          select(stop_zone, change_type) |>
+          left_join(inCurrent |>
+              transmute(
+                stop_zone,
+                current_x = x_coord,
+                current_y = y_coord
+              ), by = "stop_zone") |>
+          left_join(inNew |>
+              transmute(
+                stop_zone,
+                new_x = x_coord,
+                new_y = y_coord
+              ), by = "stop_zone") |>
+          select(stop_zone, change_type, current_x, current_y, new_x, new_y)
+        return(qcOut)
+      }
+      else if(isTRUE(equal_check) && ZONE_UPDATE == "yes"){
+        message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'yes'."))
+      }  
+      else if (isTRUE(equal_check) && ZONE_UPDATE == "no"){
+        message(paste0("No differences detected in ", rel_path, " and ZONE_UPDATE is set to 'no'."))
+      }
+}
+
+gcd <- function(inCurrent, inNew, ZONE_UPDATE, rel_path) {  
+  equal_check <- all.equal(inCurrent, inNew)
+
   if (!isTRUE(equal_check) && ZONE_UPDATE == "no"){
-      message(paste0("ERROR: Static file unexpected change detected in", rel_path, "and ZONE_UPDATE is set to 'no'."))
-      stop(paste("Static file unexpected change:", rel_path))
+      message(paste0("ERROR: Unexpected change detected in", rel_path, "and ZONE_UPDATE is set to 'no'."))
+      stop(paste("Unexpected change:", rel_path))
     }
   else if(!isTRUE(equal_check) && ZONE_UPDATE == "yes"){
       # pivot longer so every column besides production zone and consumption zone is a row (these pairs will be the key)
@@ -788,8 +884,7 @@ gcd <- function(){
         pivot_longer(cols = -c(production_zone, consumption_zone), names_to = "variable", values_to = "new_value")
       # compare current and new, if not equal, flag as change
       changes <- full_join(inCurrent_long, inNew_long, by = c("production_zone", "consumption_zone", "variable")) |>
-        filter(is.na(current_value) != is.na(new_value) |
-          (!is.na(current_value) & !is.na(new_value) & current_value != new_value)) |>
+        filter(is.na(current_value) != is.na(new_value) | (!is.na(current_value) & !is.na(new_value) & current_value != new_value)) |>
         select(production_zone, consumption_zone, variable, current_value, new_value) |>
         pivot_wider(id_cols = c(production_zone, consumption_zone), names_from = variable, 
           values_from = c(current_value, new_value), names_glue = "{variable}_{.value}")
@@ -807,7 +902,7 @@ gcd <- function(){
 ### STATIC FILE QC FUNCTION ###
 
 staticFile <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_, 
-                        empUpdate = NA_character_, skLim = NA_real_, report, rel_path){
+                        EMPLOYMENT_UPDATE = NA_character_, skLim = NA_real_, report, rel_path){
   #' This function: compares current vs new; stop code if difference detected. These files are not expected to change with updates, so any difference is flagged as an error.
   #' These files are: zone centroids, mesozone centroids, mesozone GCD, mode path airports.
   #' 
@@ -816,7 +911,7 @@ staticFile <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
   #'  inNew (data.frame): The data frame containing the new directory's file.
   #'  year (numeric): The year associated with the skim output data. (as an optional argument depending on file type;NA_real_ if not applicable)
   #'  scen (character): The scenario associated with the skim output data. (as an optional argument depending on file type; NA_character_ if not applicable)
-  #'  empUpdate (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
+  #'  EMPLOYMENT_UPDATE (character): A flag indicating whether employment updates are expected ("yes") or not ("no"). (as an optional argument depending on file type; NA_character_ if not applicable)
   #'  skLim (numeric): The threshold for percent difference in mesozone skims to trigger a printout. (as an optional argument depending on file type; NA_real_ if not applicable)
   #'  report (character): The path to the report file where any errors or messages will be logged.
   #'  rel_path (character): The relative path to the file being checked.
@@ -850,6 +945,7 @@ staticFile <- function(inCurrent, inNew, year = NA_real_, scen = NA_character_,
 qc_registry <- list(
   truck_ee = list(
     fn = truck_ee,
+    file_pattern = "^cmap_data_truck_EE_poe",
     outputs = list(
       sheet = "EE",
       template = data.frame(
@@ -873,6 +969,7 @@ qc_registry <- list(
 
   zone_employment = list(
     fn = zone_employment,
+    file_pattern = "^cmap_data_zone_employment",
     outputs = list(
       sheet = "employment",
       arrange_by = c("County",'Year'),
@@ -889,23 +986,35 @@ qc_registry <- list(
 
   emp_rankings = list(
     fn = emp_rankings,
-    outputs = list(
-      sheet = emp_rankings,
-      # arrange_by = ,
-      # template = data.frame()
-    ),
+    file_pattern = "^data_mesozone_emprankings",
+    outputs = NULL
+    # (list(
+    #   sheet = emp_rankings,
+    #   # arrange_by = ,
+    #   # template = data.frame()
+    # ))
+    ,
 
   hh = list(
     fn = hh,
+    file_pattern = "^data_hh",
     outputs = list(
       sheet = "hh",
-      # arrange_by = ,
-      # template = data.frame()
+      arrange_by = c("County",'Year'),      
+      template = data.frame(
+        Year = numeric(),
+        County = character(),
+        CurrentSum = numeric(),
+        NewSum = numeric(),
+        Difference = numeric(),
+        PercentChange = numeric()
+      )
     )
-  )
+  ),
 
   zone_skims = list(
     fn = zone_skims,
+    file_pattern = "^cmap_data_zone_skims",
     outputs = list(
       by_origin = list(
         sheet = "zn_Skim_byOriginCounty",
@@ -956,6 +1065,7 @@ qc_registry <- list(
 
   mesozone_skims = list(
     fn = mesozone_skims,
+    file_pattern = "^data_mesozone_skims",
     outputs = list(
       by_origin = list(
         sheet = "meso_skim_byOriginCounty",
@@ -986,6 +1096,7 @@ qc_registry <- list(
 
   truck_ie = list(
     fn = truck_ie,
+    file_pattern = "^cmap_data_truck_IE_poe",
     outputs = list(
       sheet = "IE",
       template = data.frame(
@@ -1005,6 +1116,7 @@ qc_registry <- list(
 
   mode_path_miles = list(
     fn = mode_path_miles,
+    file_pattern = "^data_modepath_miles",
     outputs = list(
       by_mode = list(
           sheet = "modeMi_byMode",
@@ -1034,10 +1146,6 @@ qc_registry <- list(
             DmsLhMiles = numeric(),
             DmsDrayMiles = numeric(),
             IntlShipMiles = numeric()
-            # CmapPsTR = numeric(),
-            # CmapPsRL = numeric(),
-            # RlDwlCode = numeric(),
-            # RlTrnfr = numeric()
           )
         ),
           RlDwlCode_sheet = list(
@@ -1087,6 +1195,7 @@ qc_registry <- list(
 
   mode_path_ports = list(
     fn = mode_path_ports,
+    file_pattern = "^data_modepath_ports",
     outputs = list(
       sheet = "Port",
       template = data.frame(
@@ -1102,6 +1211,7 @@ qc_registry <- list(
 
   mode_path_airports = list( 
     fn = mode_path_airports,
+    file_pattern = "^data_modepath_airports",
     outputs = list(
       sheet = "Airport",
       template = data.frame(
@@ -1117,6 +1227,7 @@ qc_registry <- list(
 
   mode_path_skims = list(
     fn = mode_path_skims,
+    file_pattern = "^data_modepath_skims",
     outputs = list(
       sheet = "Skim",
       template = data.frame(
@@ -1130,6 +1241,53 @@ qc_registry <- list(
         N_Cost = numeric(),
         perc_Time = numeric(),
         perc_Cost = numeric()
+      )
+    )
+  ),
+
+  mesozone_centroids = list(
+    fn = mesozone_centroids,
+    file_pattern = "^data_mesozone_centroids",
+    outputs = list(
+      sheet = "Mesozone_Centroids",
+      template = data.frame(
+        stop_zone = integer(),
+        change_type = character(),
+        current_x = numeric(),
+        current_y = numeric(),
+        new_x = numeric(),
+        new_y = numeric()
+      )
+    )
+  ),
+
+  zone_centroids = list(
+    fn = zone_centroids,
+    file_pattern = "^cmap_data_zone_centroids",
+    outputs = list(
+      sheet = "Zone_Centroids",
+      template = data.frame(
+        stop_zone = integer(),
+        change_type = character(),
+        current_x = numeric(),
+        current_y = numeric(),
+        new_x = numeric(),
+        new_y = numeric()
+      )
+    )
+  ),
+
+  gcd = list(
+    fn = gcd,
+    file_pattern = "^data_mesozone_gcd",
+    outputs = list(
+      sheet = "GCD",
+      template = data.frame(
+        production_zone = integer(),
+        consumption_zone = integer(),
+        variable = character(),
+        current_value = numeric(),
+        new_value = numeric()
       )
     )
   ),
@@ -1214,10 +1372,11 @@ parse_file_name <- function(rel_path){
     rel_path,
     "(?:^|[/\\\\])post_processing_(100|200)_(20\\d{2})(?:[/\\\\]|$)"
   )
+
   scen_match <- folder_metadata[, 2]
   year_match <- folder_metadata[, 3]
-
   file_name <- basename(rel_path)
+
   parsed_data <- list(
     file_name = file_name,
     year = if (is.na(year_match)) NA_real_ else as.numeric(year_match),
@@ -1230,8 +1389,7 @@ parse_file_name <- function(rel_path){
 route_file <- function(parsed_data){
   #' This function determines the appropriate QC function to route to based on the parsed file name.
   #' 
-  #' Note: if file name formats change from the current naming conventions in file names, this function may need to be 
-  #' updated to accommodate new patterns in case_when().
+  #' File patterns are defined in qc_registry.
   #' 
   #' Args:
   #'  parsed_data (list): A list containing the parsed file name (character), year (numeric), and scenario (character).
@@ -1239,24 +1397,18 @@ route_file <- function(parsed_data){
   #' Returns:
   #'  String indicating the type of QC function to route to. If no match is found, it defaults to NA_character_.
   
-  file_name = parsed_data$file_name
-  case_when(
-    str_detect(file_name, "^cmap_data_truck_EE_poe") ~ "truck_ee",
-    str_detect(file_name, "^cmap_data_zone_employment") ~ "zone_employment",
-    str_detect(file_name, "^cmap_data_zone_skims") ~ "zone_skims",
-    str_detect(file_name, "^data_mesozone_skims") ~ "mesozone_skims",
-    str_detect(file_name, "^cmap_data_truck_IE_poe") ~ "truck_ie",
-    str_detect(file_name, "^data_modepath_miles") ~ "mode_path_miles",
-    str_detect(file_name, "^data_modepath_ports") ~ "mode_path_ports",
-    str_detect(file_name, "^data_modepath_skims") ~ "mode_path_skims",
-    str_detect(file_name, "^data_modepath_airports") ~ "mode_path_airports",
-    str_detect(file_name, "^data_hh") ~ "hh",
-    str_detect(file_name, "^data_mesozone_emprankings") ~ "emp_rankings",
-    str_detect(file_name, "^data_mesozone_centroids") ~ "centroids",
-    str_detect(file_name, "^data_mesozone_gcd") ~ "staticFile",
-    str_detect(file_name, "^cmap_data_zone_centroids") ~ "centroids",
-    TRUE ~ NA_character_
+  file_name <- parsed_data$file_name
+
+  matching_routes <- purrr::keep(
+    qc_registry,
+    function(entry) {
+      !is.null(entry$file_pattern) && str_detect(file_name, entry$file_pattern)
+    }
   )
+
+  matches <- names(matching_routes)
+
+  return(matches)
 }
 
 identify_function_routing <- function(parsed_data){
@@ -1281,6 +1433,27 @@ identify_function_routing <- function(parsed_data){
   return(route)
 }
 
+# Build the shared run context after the run script has loaded the crosswalks.
+new_qc_context <- function(current_name, new_name, EMPLOYMENT_UPDATE, ZONE_UPDATE,
+                           skLim, in_POE, in_modePath, in_ports, in_zones,
+                           in_lognodes, in_mesozones, report, unmatched) {
+  list(
+    current_name = current_name,
+    new_name = new_name,
+    EMPLOYMENT_UPDATE = EMPLOYMENT_UPDATE,
+    ZONE_UPDATE = ZONE_UPDATE,
+    skLim = skLim,
+    in_POE = in_POE,
+    in_modePath = in_modePath,
+    in_ports = in_ports,
+    in_zones = in_zones,
+    in_lognodes = in_lognodes,
+    in_mesozones = in_mesozones,
+    report = report,
+    unmatched = unmatched
+  )
+}
+
 # helper function to be used within build_route arguments:
 read_file_pair <- function(pair_list, rel_path){
   #' This function reads the current and new files for a given file pair from the specified relative path within the pair_list created in build_file_pairs().
@@ -1300,15 +1473,11 @@ read_file_pair <- function(pair_list, rel_path){
   return(pair_args)
 }
 
-build_route_arguments <- function(rel_path, parsed_data, route, pair_list, empUpdate, ZONE_UPDATE, skLim, 
-                                  in_POE, in_modePath, in_ports, in_zones,
-                                  in_lognodes, in_mesozones, report) {
+build_route_arguments <- function(rel_path, parsed_data, route, pair_list, qc_context) {
   #' This function builds the arguments to be passed to the QC function based on the parsed file name, the routing information, and the available inputs.
   #' 
-  #' Note: The arguments from empUpdate and onwards are set to be defined in run_freight_QC.r. 
-  #' If additional inputs are needed for a specific QC function, they should be added to the available list within this function and
-  #  added to the function signature of the specific QC function. They should also be added as a parameter to this function, the assemble_QC() function, the execution() function,
-  #  and the run_freight_QC.r script.
+  #' Run-wide inputs are supplied through qc_context and only passed to QC
+  #' functions that declare matching formal arguments.
   #' 
   #' Args:
   #'  rel_path (character): The relative path to the file pair.
@@ -1316,22 +1485,21 @@ build_route_arguments <- function(rel_path, parsed_data, route, pair_list, empUp
   #'  route (list): The identified file type's list from qc_registry, containing the QC function, accumulator, sheet, and template.
   #'  pair_list (list): A list of lists, where each inner list contains the relative path (character), current file path (character), 
   #'    and new file path (character) for each matched file.
-  #'  empUpdate (character): 'Yes' or 'No' indicating change in employement data.
-  #'  skLim (numeric): The skLim numeric threshold for filtering differences in skims.
-  #'  in_POE (data.frame): The POE crosswalk data.
-  #'  in_modePath (data.frame): The mode path crosswalk data.
-  #'  in_ports (data.frame): The ports crosswalk data.
-  #'  in_zones (data.frame): The zones crosswalk data.
-  #'  report (character): The report file path for logging QC run and issues.
+  #'  qc_context (list): Run options, crosswalks, version labels, and report path.
   #' 
   #' Returns:
   #'  A list of arguments to be passed to the identified QC function, including the current and new dataframes, year, scenario, and any other relevant inputs.
 
   inputs <- read_file_pair(pair_list, rel_path)
 
-  available <- list(year = parsed_data$year, scen = parsed_data$scen, empUpdate = empUpdate, ZONE_UPDATE = ZONE_UPDATE, skLim = skLim, in_POE = in_POE,
-                    in_modePath = in_modePath, in_ports = in_ports, in_zones = in_zones, 
-                    in_lognodes = in_lognodes, in_mesozones = in_mesozones, report = report, rel_path = rel_path)
+  available <- c(
+    list(
+      year = parsed_data$year,
+      scen = parsed_data$scen,
+      rel_path = rel_path
+    ),
+    qc_context
+  )
 
   fn_params <- names(formals(route$fn))
 
@@ -1391,27 +1559,16 @@ make_accumulators <- function() {
   accumulators
 }
 
-assemble_QC <- function(rel_path, pair_list, empUpdate, ZONE_UPDATE, skLim,
-  in_POE, in_modePath, in_ports, in_zones, in_lognodes, in_mesozones, report){
+assemble_QC <- function(rel_path, pair_list, qc_context){
   #' This function assembles the QC function and its arguments for a given file pair based on the relative path, the pair list, and the available inputs. 
   #' 
-  #' Note: The arguments from empUpdate and onwards are set to be defined in run_freight_QC.r. 
-  #' If additional inputs are needed for a specific QC function, they should be added to the available list within this function and
-  #  added to the function signature of the specific QC function. They should also be added as a parameter to this function, the build_route_arguments() function, the execution() function,
-  #  and the run_freight_QC.r script.
+  #' Run-wide inputs are supplied through qc_context and only passed to QC
+  #' functions that declare matching formal arguments.
   #' 
   #' Args:
   #'  rel_path (character): The relative path to the file pair.
   #'  pair_list (list): A list of lists, where each inner list contains the relative path (character), current file path (character), and new file path (character) for each matched file.
-  #'  empUpdate (character): 'Yes' or 'No' indicating change in employement data.
-  #'  skLim (numeric): The skLim numeric threshold for filtering differences in skims.
-  #'  in_POE (data.frame): The POE crosswalk data.
-  #'  in_modePath (data.frame): The mode path crosswalk data.
-  #'  in_ports (data.frame): The ports crosswalk data.
-  #'  in_zones (data.frame): The zones crosswalk data.
-  #'  in_lognodes (data.frame): The lognodes crosswalk data.
-  #'  in_mesozones (data.frame): The mesozones crosswalk data.
-  #'  report (character): The report file path for logging QC run and issues.
+  #'  qc_context (list): Run options, crosswalks, version labels, and report path.
   #' 
   #' Returns:
   #'  A data.frame result of the identified QC function for the given file pair
@@ -1419,34 +1576,31 @@ assemble_QC <- function(rel_path, pair_list, empUpdate, ZONE_UPDATE, skLim,
   print('assembling QC function and arguments for file pair')
   parsed_data <- parse_file_name(rel_path)
   route <- identify_function_routing(parsed_data)
-  arguments <- build_route_arguments(rel_path, parsed_data, route, pair_list, empUpdate, ZONE_UPDATE, 
-                                    skLim, in_POE, in_modePath, in_ports, in_zones, in_lognodes, in_mesozones, report)
+  arguments <- build_route_arguments(
+    rel_path, parsed_data, route, pair_list, qc_context
+  )
   do.call(route$fn, arguments)
 }
 
-execution <- function(newDir, currentDir, empUpdate, ZONE_UPDATE, skLim, in_POE, in_modePath,
-  in_ports, in_zones, in_lognodes, in_mesozones, report, unmatched, selection = 'ALL'){
+execution <- function(newDir, currentDir, qc_context, selection = 'ALL'){
   #' This function executes the QC process by building file pairs, routing to the appropriate QC functions, and accumulating results.
   #' 
   #' Args:
   #'  newDir (character): Path to the new directory containing files to compare.
   #'  currentDir (character): Path to the current directory containing files to compare.
-  #'  empUpdate (character): 'Yes' or 'No' indicating change in employment data.
-  #'  skLim (numeric): The skLim numeric threshold for filtering differences in skims.
-  #'  in_POE (data.frame): The POE crosswalk data.
-  #'  in_modePath (data.frame): The mode path crosswalk data.
-  #'  in_ports (data.frame): The ports crosswalk data.
-  #'  in_zones (data.frame): The zones crosswalk data.
-  #'  in_lognodes (data.frame): The lognodes crosswalk data.
-  #'  in_mesozones (data.frame): The mesozones crosswalk data.
-  #'  report (character): The report file path for logging QC run and issues.
-  #'  unmatched (character): Path to the report file where filenames found in only one directory are appended.
+  #'  qc_context (list): Run options, crosswalks, version labels, and report path.
   #'  selection (character): A character or character vector specifying which QC functions to run, if specified using the keys from the routing list. Defaults to 'ALL'.
   #' 
   #' Returns:
   #'  A list of data.frames containing the accumulated QC results for all matched files within both the new and current directories.
   
   print("executing...")
+
+  if (is.null(qc_context$report) || is.null(qc_context$unmatched)) {
+    stop("qc_context must include report and unmatched paths")
+  }
+  report <- qc_context$report
+  unmatched <- qc_context$unmatched
 
   # is having unmatched here correct? make sure from exec function run
   pair_list <- build_file_pairs(newDir, currentDir, unmatched)
@@ -1485,15 +1639,7 @@ execution <- function(newDir, currentDir, empUpdate, ZONE_UPDATE, skLim, in_POE,
       assemble_QC(
         rel_path = pair$rp,
         pair_list = pair_list,
-        empUpdate = empUpdate,
-        skLim = skLim,
-        in_POE = in_POE,
-        in_modePath = in_modePath,
-        in_ports = in_ports,
-        in_zones = in_zones,
-        in_lognodes = in_lognodes,
-        in_mesozones = in_mesozones,
-        report = report
+        qc_context = qc_context
       ),
       error = function(e) {
         msg <- paste0("Error processing ", pair$rp, ": ", conditionMessage(e), "\n")
@@ -1544,4 +1690,28 @@ execution <- function(newDir, currentDir, empUpdate, ZONE_UPDATE, skLim, in_POE,
   print("finished running all files")
 
   return(sheets)
+}
+
+rename_version_columns <- function(df, current_name, new_name) {
+  nm <- names(df)
+
+  nm <- str_replace(
+    nm, regex("^current_?", ignore_case = TRUE),
+    paste0(current_name, "_")
+  )
+  nm <- str_replace(
+    nm, regex("^new_?", ignore_case = TRUE),
+    paste0(new_name, "_")
+  )
+
+  nm <- str_replace(nm, "^C(?=[A-Z_])", paste0(current_name, "_"))
+  nm <- str_replace(nm, "^N(?=[A-Z_])", paste0(new_name, "_"))
+
+  nm <- str_replace(nm, "_current_value$", paste0("_", current_name, "_value"))
+  nm <- str_replace(nm, "_new_value$", paste0("_", new_name, "_value"))
+  nm <- str_replace(nm, "^count_current$", paste0("count_", current_name))
+  nm <- str_replace(nm, "^count_new$", paste0("count_", new_name))
+
+  names(df) <- nm
+  df
 }
