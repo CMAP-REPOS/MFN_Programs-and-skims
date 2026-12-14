@@ -10,7 +10,7 @@
 
 # =======================================================================
 	## --> Update this information <-- ##
-conformity = 'c26q4'                                      ##-- Conformity
+conformity = 'c26q2'                                      ##-- Conformity
 factor2060 = 0.99                                   ##-- 2060 employment factor (in lieu of a formal process)
 scenario_list = list(
   '100'= '2019',
@@ -319,6 +319,7 @@ for (i in (1:(length(conformityFolders)+1))) {
       left_join(corresp, by = 'subzone_id') %>%
       summarize(hh = sum(total_households), 
                 .by = 'Zone')
+    colnames(hh_zn) <- c('Zone17', 'HH')
     file2name = paste0("data_hh_",scenLabel[i],".csv")
     fwrite(hh_zn, file=file.path(outputFolder,file2name))
     
