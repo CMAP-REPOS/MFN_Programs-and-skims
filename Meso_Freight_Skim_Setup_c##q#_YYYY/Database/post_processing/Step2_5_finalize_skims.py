@@ -127,8 +127,14 @@ allData['Tdsml00']=np.where( (allData['Tdsml00'].isnull()) &
 
 allData['CmapPsRL'] = allData['CmapPsRL'].fillna(0).clip(lower=0)
 allData['CmapPsTR'] = allData['CmapPsTR'].fillna(0).clip(lower=0)
-allData['Rtrnf'] = allData['Rtrnf'].fillna(0).clip(lower=0)
 allData['Rdwl'] = allData['Rdwl'].fillna(0).clip(lower=0)
+allData['Rtrnf'] = allData['Rtrnf'].fillna(0).clip(lower=0)
+
+# Set Non-CMAP/nondwell city transfer flag
+allData['trnfFlag'] = np.where((allData['CmapPsRL'] == 0) & (allData['Rdwl'] == 0) &
+                               (allData['Rtrnf'] > 0) & (allData['origin'] > in_nodeznmeso['LIZ']) & 
+                               (allData['destination'] > in_nodeznmeso['LIZ']), 
+                               1, 0)
 
 # Merge with rail and water GCD
 allData = pd.merge(allData, in_railGCD, how='left', on = 'destination')
