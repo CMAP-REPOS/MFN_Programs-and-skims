@@ -47,7 +47,8 @@
 
 # SET UP
 #--Load required packages
-packages <- c("tidyverse", "readxl", "openxlsx", "terra","stringr","yaml12", "sf", "purrr")
+packages <- c("tidyverse", "readxl", "openxlsx", "terra","stringr","yaml12", 
+  "sf", "purrr", "units", "rlang", "tidyr", "data.table")
 package.check <- lapply(
   packages,
   FUN = function(x) {
@@ -75,13 +76,13 @@ current_name <- str_extract(currentDir, "c\\d{2}q\\d")
 
 # Output file paths
 rpDir  <- "M:/proj1/th/update_freight_skim_qc/Skim_Output/QA_QC" 
-outGeography <- file.path(rpDir, paste0("QAQC_GEOGRAPHY", new_name, "vs", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
-outModePath <- file.path(rpDir, paste0("QAQC_MODEPATH_SKIMS_", new_name, "vs", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
-outTruck <- file.path(rpDir, paste0("QAQC_TRUCK_POES_", new_name, "vs", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
-outZonal <- file.path(rpDir, paste0("QAQC_ZONAL_SKIMS", new_name, "vs", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
-outUrbanSim <- file.path(rpDir, paste0("QAQC_URBANSIM_DATA", new_name, "vs", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
-report <- paste(rpDir, "qc_CompareReport.txt", sep = "")
-unmatched_path <- paste(rpDir, "qc_unmatched.txt", sep = "")
+outGeography <- file.path(rpDir, paste0("QAQC_GEOGRAPHY_", new_name, "_vs_", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outModePath <- file.path(rpDir, paste0("QAQC_MODEPATH_SKIMS_", new_name, "_vs_",current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outTruck <- file.path(rpDir, paste0("QAQC_TRUCK_POES_", new_name, "_vs_", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outZonal <- file.path(rpDir, paste0("QAQC_ZONAL_SKIMS_", new_name, "_vs_", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+outUrbanSim <- file.path(rpDir, paste0("QAQC_URBANSIM_DATA_", new_name, "_vs_", current_name, "_", format(Sys.Date(), "%Y%m%d"), ".xlsx"))
+report <- file.path(rpDir, "qc_CompareReport.txt")
+unmatched_path <- file.path(rpDir, "qc_unmatched.txt")
 
 #--Import crosswalks
 in_modePath <- read_xlsx("M:/proj1/kcc/FY27/freight_skim_output/Inputs/MFN_crosswalks.xlsx", sheet = "modePath")
@@ -100,7 +101,7 @@ output_files <- c(outGeography, outModePath, outTruck, outZonal, outUrbanSim)
 unlink(output_files[file.exists(output_files)])
 
 #--Manual variable definitions for QC
-EMPLOYMENT_UPDATE  <- "yes"
+EMPLOYMENT_UPDATE  <- "no"
 ZONE_UPDATE <- "no"
 skLim <- 0.05
 
@@ -126,7 +127,7 @@ QC_results <- execution(
   newDir = newDir,
   currentDir = currentDir,
   qc_context = qc_context,
-  selection = 'ALL'              
+  selection =  setdiff(names(qc_registry), c("hh")) 
                                  # default selection is to run for all file types (type 'ALL'), but can choose to run for
                                  # specific file types (can accept one or a list):
                                  # use the following keys for argument(s), in quotes:
@@ -134,14 +135,14 @@ QC_results <- execution(
                                  # zone_employment, truck_ie, mode_path_miles, 
                                  # mode_path_ports, mode_path_skims, staticFile
                                  # for multiple, use selection = c('','')
-) |> # renaming current and new output columns to include specific model run names in the column names in the output Excel file
-  lapply(function(result) {
-    if (!is.data.frame(result)) {
-      return(result)
-    }
-
-    rename_version_columns(result, current_name, new_name)
-  })
+                                 # if you want to run for all but a few specific filetypes, use this format: setdiff(names(qc_registry), c("mode_path_airports", "staticFile"))
+  ) |> # renaming current and new output columns to include specific model run names in the column names in the output Excel file
+    lapply(function(result) {
+      if (!is.data.frame(result)) {
+        return(result)
+      }
+      rename_version_columns(result, current_name, new_name)
+    })
 
 #-- Write results to Excel
 write.xlsx(QC_results[c("EE", "IE")], outTruck)
@@ -149,7 +150,5 @@ write.xlsx(QC_results[c("Skim", "Port", "Airport", "modeMi_byLogNode",
   "modeMi_byMode","modeMi_RlDwlCode","modeMi_CmapPsTR","modeMi_CmapPsRL")], outModePath)
 write.xlsx(QC_results[c("zn_Skim_byOriginCounty","zn_Skim_byDestinationCounty",
   "meso_skim_byOriginCounty","meso_skim_byDestinationCounty")], outZonal)
-write.xlsx(QC_results[c("employment",
-  # "emp_rankings",
-  "hh")], outUrbanSim)
+write.xlsx(QC_results[c("employment","emp_rankings","hh")], outUrbanSim)
 write.xlsx(QC_results[c("Zone_Centroids","Mesozone_Centroids","GCD")], outGeography)
